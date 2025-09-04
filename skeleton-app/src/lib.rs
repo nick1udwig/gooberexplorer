@@ -15,8 +15,8 @@ use hyperprocess_macro::*;
 use hyperware_process_lib::{
     our,                    // Gets current node/process identity
     homepage::add_to_homepage,  // Adds app icon to Hyperware homepage
-    hypermap::{Hypermap, HYPERMAP_FIRST_BLOCK, contract},
-    eth::{Filter, BlockNumberOrTag, EthSubResult, Log, SubscriptionResult},
+    hypermap::{self, Hypermap, HYPERMAP_FIRST_BLOCK, contract},
+    eth::{self, Filter, EthSubResult, Log, SubscriptionResult},
     print_to_terminal,
     hyperapp::SaveOptions,
     kiprintln,
@@ -47,24 +47,24 @@ pub struct AppState {
 #[hyperprocess(
     // App name shown in the UI and logs
     name = "Skeleton App",
-    
+
     // Enable UI serving at root path
     ui = Some(HttpBindingConfig::default()),
-    
+
     // HTTP API endpoints - MUST include /api for frontend communication
     endpoints = vec![
-        Binding::Http { 
-            path: "/api", 
-            config: HttpBindingConfig::new(false, false, false, None) 
+        Binding::Http {
+            path: "/api",
+            config: HttpBindingConfig::new(false, false, false, None)
         }
     ],
-    
+
     // State persistence options:
     // - EveryMessage: Save after each message (safest, slower)
     // - OnInterval(n): Save every n seconds
     // - Never: No automatic saves (manual only)
     save_config = SaveOptions::EveryMessage,
-    
+
     // WIT world name - must match package naming convention
     wit_world = "skeleton-app-dot-os-v0"
 )]
@@ -80,23 +80,23 @@ impl AppState {
         // Add your app to the Hyperware homepage
         // Parameters: name, icon (emoji), path, widget
         add_to_homepage("Skeleton App", Some("🦴"), Some("/"), None);
-        
+
         // Initialize your app state
         self.counter = 0;
         self.messages.push("App initialized!".to_string());
-        
+
         // Initialize hypermap and start ETH subscription
         let hypermap = Hypermap::default(60);
-                
-        let _ = hypermap
+
+        hypermap
         .provider
-        .subscribe(23, make_filter(&hypermap, None));
-        
+        .subscribe_loop(23, make_filter(&hypermap, None), 0, 0);
+
         kiprintln!("🎯 Started ETH subscription loop for new events");
         self.hypermap = Some(hypermap);
- 
+
     }
-    
+
     // HTTP ENDPOINT EXAMPLE
     // CRITICAL: ALL HTTP endpoints MUST accept _request_body parameter
     // even if they don't use it. This is a framework requirement.
@@ -109,7 +109,7 @@ impl AppState {
             "node": our().node
         }).to_string()
     }
-    
+
     // HTTP ENDPOINT WITH PARAMETERS
     // Frontend sends parameters as either:
     // - Single value: { "MethodName": value }
@@ -121,34 +121,34 @@ impl AppState {
             Ok(val) => val,
             Err(_) => 1, // Default increment
         };
-        
+
         self.counter += amount;
         self.messages.push(format!("Counter incremented by {}", amount));
-        
+
         Ok(self.counter)
     }
-    
+
     // HTTP ENDPOINT RETURNING COMPLEX DATA
     // For complex types, return as JSON string to avoid WIT limitations
     #[http]
     async fn get_messages(&self, _request_body: String) -> String {
         serde_json::to_string(&self.messages).unwrap_or_else(|_| "[]".to_string())
     }
-    
+
     // TEST ENDPOINT: Manually fetch logs to force ETH handler testing
     #[http]
     async fn test_fetch_logs(&mut self, _request_body: String) -> String {
         kiprintln!("🧪 Manual log fetch test started...");
-        
+
         if let Some(ref hypermap) = self.hypermap {
             let filter = make_filter(hypermap, None);
             kiprintln!("📋 Filter created for manual fetch, fetching logs...");
-            
+
             match hypermap.provider.get_logs(&filter) {
                 Ok(logs) => {
                     let count = logs.len();
                     kiprintln!("📥 Found {} logs from manual fetch", count);
-                    
+
                     if count > 0 {
                         // Process logs manually to simulate ETH handler
                         for (i, log) in logs.iter().take(5).enumerate() {
@@ -175,16 +175,16 @@ impl AppState {
             "❌ Hypermap not initialized".to_string()
         }
     }
-    
+
     // FORCE ETH HANDLER TEST: Simulate receiving an ETH event
     #[http]
     async fn test_eth_handler(&mut self, _request_body: String) -> String {
         kiprintln!("🧪 Testing ETH handler directly...");
-        
+
         // This will trigger the ETH handler flow and help debug it
         self.messages.push("Testing ETH handler manually".to_string());
         kiprintln!("🔔 Simulating ETH handler call...");
-        
+
         // Check if we have hypermap and can get current block
         if let Some(ref hypermap) = self.hypermap {
             match hypermap.provider.get_block_number() {
@@ -205,7 +205,7 @@ impl AppState {
             "❌ Hypermap not initialized".to_string()
         }
     }
-    
+
     // ETH HANDLER for processing hypermap logs
     // This handles subscription updates from eth:distro:sys
     #[eth]
@@ -216,10 +216,10 @@ impl AppState {
                 let msg = format!("Got ETH subscription update: id={}", eth_sub.id);
                 self.messages.push(msg.clone());
                 kiprintln!("✅ {}", msg);
-                
+
                 // Debug: Print the raw result
                 kiprintln!("📊 Raw ETH result: {:?}", eth_sub.result);
-                
+
                 // Try to decode the result as a Log
                 if let Ok(log_result) = serde_json::from_value::<SubscriptionResult>(eth_sub.result) {
                     match log_result {
@@ -227,7 +227,7 @@ impl AppState {
                             self.process_hypermap_log(&log).await;
                             kiprintln!("Log processed successfully");
                             "Log processed successfully".to_string()
-                            
+
                         },
                         _ => {
                             self.messages.push("Non-log subscription result received".to_string());
@@ -242,27 +242,27 @@ impl AppState {
                 }
             }
             Err(eth_sub_error) => {
-                let error_msg = format!("ETH subscription error: id={}, error={}", 
+                let error_msg = format!("ETH subscription error: id={}, error={}",
                     eth_sub_error.id, eth_sub_error.error);
                 self.messages.push(error_msg.clone());
                 kiprintln!("{}", error_msg);
-                
+
                 // Attempt to resubscribe on error
                 if let Some(ref hypermap) = self.hypermap {
                     kiprintln!("🔄 Attempting to resubscribe after error...");
                     let new_filter = make_filter(hypermap, None);
-                    let _ =hypermap.provider.subscribe(23, new_filter);
+                    hypermap.provider.subscribe_loop(23, new_filter, 0, 0);
                     kiprintln!("✅ Resubscribed with new filter");
                     self.messages.push("Resubscribed after error".to_string());
                 } else {
                     kiprintln!("❌ Cannot resubscribe - hypermap not available");
                 }
-                
+
                 "Subscription error handled and resubscribed".to_string()
             }
         }
     }
-    
+
 }
 
 fn make_filter(hypermap: &Hypermap, from_block: Option<u64>) -> Filter {
@@ -270,7 +270,7 @@ fn make_filter(hypermap: &Hypermap, from_block: Option<u64>) -> Filter {
         2,
         &format!("hypermap.address {}", &hypermap.address().to_string()),
     );
-    
+
     // Get current block and use a very conservative approach
     let safe_from_block = if let Some(fb) = from_block {
         kiprintln!("🎯 Using provided from_block: {}", fb);
@@ -279,7 +279,7 @@ fn make_filter(hypermap: &Hypermap, from_block: Option<u64>) -> Filter {
         // Use last 50,000 blocks (about 1 day on Base)
         let recent_blocks = 50_000u64;
         let safe_block = latest_block.saturating_sub(recent_blocks).max(HYPERMAP_FIRST_BLOCK);
-        kiprintln!("📊 Using last 50,000 blocks: {} to {} (hypermap_first: {})", 
+        kiprintln!("📊 Using last 50,000 blocks: {} to {} (hypermap_first: {})",
             safe_block, latest_block, HYPERMAP_FIRST_BLOCK);
         safe_block
     } else {
@@ -287,17 +287,18 @@ fn make_filter(hypermap: &Hypermap, from_block: Option<u64>) -> Filter {
         kiprintln!("⚠️ Using HYPERMAP_FIRST_BLOCK fallback: {}", HYPERMAP_FIRST_BLOCK);
         HYPERMAP_FIRST_BLOCK
     };
-    
+
     kiprintln!("🔧 Creating filter: from_block={}, to_block=Latest", safe_from_block);
-    
+
+
     Filter::new()
         .address(*hypermap.address())
-        .from_block(safe_from_block)
-        .to_block(BlockNumberOrTag::Latest)
+        .from_block(from_block.unwrap_or_else(|| hypermap::HYPERMAP_FIRST_BLOCK))
+        .to_block(eth::BlockNumberOrTag::Latest)
         .events(vec![
-            contract::Mint::SIGNATURE_HASH,
-            contract::Note::SIGNATURE_HASH,
-            contract::Fact::SIGNATURE_HASH,
+            hypermap::contract::Mint::SIGNATURE,
+            hypermap::contract::Note::SIGNATURE,
+            hypermap::contract::Fact::SIGNATURE,
         ])
 }
 
@@ -305,14 +306,14 @@ impl AppState {
     // Helper method to process hypermap logs
     async fn process_hypermap_log(&mut self, log: &Log) {
         self.messages.push(format!("Processing log from block: {:?}", log.block_number));
-        
+
         // Check which event this log represents
         if let Some(topic) = log.topics().get(0) {
             match *topic {
                 contract::Mint::SIGNATURE_HASH => {
                     if let Ok(decoded) = contract::Mint::decode_log_data(&log.data(), true) {
                         let label = String::from_utf8_lossy(&decoded.label);
-                        let msg = format!("Mint event: parent={}, child={}, label='{}'", 
+                        let msg = format!("Mint event: parent={}, child={}, label='{}'",
                             decoded.parenthash, decoded.childhash, label);
                         self.messages.push(msg);
                         kiprintln!("🌱 {}", self.messages.last().unwrap());
@@ -321,7 +322,7 @@ impl AppState {
                 contract::Note::SIGNATURE_HASH => {
                     if let Ok(decoded) = contract::Note::decode_log_data(&log.data(), true) {
                         let label = String::from_utf8_lossy(&decoded.label);
-                        let msg = format!("Note event: parent={}, label='{}', data_len={}", 
+                        let msg = format!("Note event: parent={}, label='{}', data_len={}",
                             decoded.parenthash, label, decoded.data.len());
                         self.messages.push(msg);
                         kiprintln!("📝 {}", self.messages.last().unwrap());
@@ -330,7 +331,7 @@ impl AppState {
                 contract::Fact::SIGNATURE_HASH => {
                     if let Ok(decoded) = contract::Fact::decode_log_data(&log.data(), true) {
                         let label = String::from_utf8_lossy(&decoded.label);
-                        let msg = format!("Fact event: parent={}, label='{}', data_len={}", 
+                        let msg = format!("Fact event: parent={}, label='{}', data_len={}",
                             decoded.parenthash, label, decoded.data.len());
                         self.messages.push(msg);
                         kiprintln!("💡 {}", self.messages.last().unwrap());
@@ -341,7 +342,7 @@ impl AppState {
                 }
             }
         }
-        
+
         self.counter += 1; // Count processed logs
     }
 }
@@ -352,12 +353,12 @@ impl AppState {
 // Supported types:
 // ✅ Primitives: bool, u8-u64, i8-i64, f32, f64, String
 // ✅ Vec<T> where T is supported
-// ✅ Option<T> where T is supported  
+// ✅ Option<T> where T is supported
 // ✅ Simple structs with public fields
 // ❌ HashMap - use Vec<(K,V)> instead
 // ❌ Fixed arrays [T; N] - use Vec<T>
 // ❌ Complex enums with data
-// 
+//
 // Workaround: Return complex data as JSON strings
 
 // COMMON PATTERNS:

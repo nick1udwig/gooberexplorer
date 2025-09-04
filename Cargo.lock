@@ -1680,6 +1680,7 @@ dependencies = [
 [[package]]
 name = "hyperprocess_macro"
 version = "0.1.0"
+source = "git+https://github.com/hyperware-ai/hyperprocess-macro?rev=d23a48f#d23a48f69ec5769c66a2c9d8d11b122575553534"
 dependencies = [
  "hyperware_process_lib",
  "proc-macro2",

@@ -11,7 +11,8 @@ optional = true
 path = "../target/caller-utils"
 
 [dependencies.hyperprocess_macro]
-path = "/Users/zahirsabotic/Documents/Work/hyperprocess-macro"
+git = "https://github.com/hyperware-ai/hyperprocess-macro"
+rev = "d23a48f"
 
 [dependencies.hyperware_process_lib]
 features = ["hyperapp"]
