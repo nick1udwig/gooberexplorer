@@ -88,9 +88,9 @@ impl AppState {
         // Initialize hypermap and start ETH subscription
         let hypermap = Hypermap::default(60);
                 
-        hypermap
+        let _ = hypermap
         .provider
-        .subscribe_loop(1, make_filter(&hypermap, None), 0, 0);
+        .subscribe(23, make_filter(&hypermap, None));
         
         kiprintln!("🎯 Started ETH subscription loop for new events");
         self.hypermap = Some(hypermap);
@@ -246,7 +246,19 @@ impl AppState {
                     eth_sub_error.id, eth_sub_error.error);
                 self.messages.push(error_msg.clone());
                 kiprintln!("{}", error_msg);
-                "Subscription error handled".to_string()
+                
+                // Attempt to resubscribe on error
+                if let Some(ref hypermap) = self.hypermap {
+                    kiprintln!("🔄 Attempting to resubscribe after error...");
+                    let new_filter = make_filter(hypermap, None);
+                    let _ =hypermap.provider.subscribe(23, new_filter);
+                    kiprintln!("✅ Resubscribed with new filter");
+                    self.messages.push("Resubscribed after error".to_string());
+                } else {
+                    kiprintln!("❌ Cannot resubscribe - hypermap not available");
+                }
+                
+                "Subscription error handled and resubscribed".to_string()
             }
         }
     }
@@ -264,10 +276,10 @@ fn make_filter(hypermap: &Hypermap, from_block: Option<u64>) -> Filter {
         kiprintln!("🎯 Using provided from_block: {}", fb);
         fb
     } else if let Ok(latest_block) = hypermap.provider.get_block_number() {
-        // Use just the last 1000 blocks for testing (about 30 minutes on Base)
-        let recent_blocks = 1000u64;
+        // Use last 50,000 blocks (about 1 day on Base)
+        let recent_blocks = 50_000u64;
         let safe_block = latest_block.saturating_sub(recent_blocks).max(HYPERMAP_FIRST_BLOCK);
-        kiprintln!("📊 Using last 1000 blocks: {} to {} (hypermap_first: {})", 
+        kiprintln!("📊 Using last 50,000 blocks: {} to {} (hypermap_first: {})", 
             safe_block, latest_block, HYPERMAP_FIRST_BLOCK);
         safe_block
     } else {
